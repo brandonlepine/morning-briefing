@@ -1,0 +1,10 @@
+.env
+config.yaml
+secrets/
+state/
+logs/
+venv/
+__pycache__/
+*.pyc
+.DS_Store
+.venv/
