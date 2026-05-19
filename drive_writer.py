@@ -93,6 +93,8 @@ class DriveWriter:
                     f"<li><strong>[{escape(it.priority.upper())}]</strong> "
                     f"{escape(it.title)}{due}{topics}<br>"
                     f"{escape(it.context)}<br>"
+                    f"<em>Why assigned:</em> {escape(it.evidence)}<br>"
+                    f"<em>Assignment confidence:</em> {it.confidence:.2f}<br>"
                     f"<em>Due reasoning:</em> {escape(it.due_reasoning)}<br>"
                     f'<a href="{escape(it.slack_permalink)}">Open in Slack</a></li>'
                 )

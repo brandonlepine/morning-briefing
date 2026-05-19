@@ -8,7 +8,11 @@ log = logging.getLogger(__name__)
 
 
 class TodoistCreator:
-    BASE = "https://api.todoist.com/rest/v2"
+    BASE_CANDIDATES = (
+        "https://api.todoist.com/api/v1",
+        "https://api.todoist.com/rest/v1",
+        "https://api.todoist.com/rest/v2",
+    )
     # Todoist priorities: 4 = p1 (red, highest) … 1 = p4 (no flag)
     PRIORITY_MAP = {"high": 4, "medium": 3, "low": 2}
 
@@ -23,14 +27,47 @@ class TodoistCreator:
             "Authorization": f"Bearer {api_token}",
             "Content-Type": "application/json",
         }
+        self.base = self.BASE_CANDIDATES[0]
         self.project_id = self._resolve_project(project_name) if project_name else None
         self.read_task_priority = read_task_priority
         self.read_task_label = read_task_label
 
+    def _request_with_base_fallback(self, method: str, path: str, **kwargs) -> requests.Response:
+        """Try Todoist API base URL variants; some accounts are migrated."""
+        errors: list[requests.HTTPError] = []
+        tried: list[str] = []
+
+        candidates = [self.base] + [b for b in self.BASE_CANDIDATES if b != self.base]
+        for base in candidates:
+            tried.append(base)
+            resp = requests.request(
+                method,
+                f"{base}{path}",
+                headers=self.headers,
+                timeout=15,
+                **kwargs,
+            )
+            if resp.status_code == 410:
+                continue
+            try:
+                resp.raise_for_status()
+                if base != self.base:
+                    log.info("Todoist endpoint selected: %s", base)
+                self.base = base
+                return resp
+            except requests.HTTPError as exc:
+                errors.append(exc)
+                break
+
+        if errors:
+            raise errors[-1]
+        raise requests.HTTPError(f"Todoist endpoint unavailable across: {', '.join(tried)}")
+
     def _resolve_project(self, name: str) -> str | None:
-        resp = requests.get(f"{self.BASE}/projects", headers=self.headers, timeout=15)
-        resp.raise_for_status()
-        for p in resp.json():
+        resp = self._request_with_base_fallback("GET", "/projects")
+        payload = resp.json()
+        projects = payload if isinstance(payload, list) else payload.get("results", [])
+        for p in projects:
             if p["name"].lower() == name.lower():
                 return p["id"]
         log.warning("Todoist project %r not found; tasks will land in Inbox", name)
@@ -40,6 +77,9 @@ class TodoistCreator:
         description = "\n".join(p for p in [
             item.context,
             "",
+            f"Why assigned: {item.evidence}" if getattr(item, "evidence", "") else "",
+            (f"Assignment confidence: {float(item.confidence):.2f}"
+             if getattr(item, "confidence", None) is not None else ""),
             f"🔗 {item.slack_permalink}" if item.slack_permalink else "",
             f"📅 Due inference: {item.due_reasoning}" if item.due_reasoning else "",
         ] if p is not None)
@@ -75,7 +115,11 @@ class TodoistCreator:
         return self._post(body)
 
     def _post(self, body: dict) -> str:
-        resp = requests.post(f"{self.BASE}/tasks", json=body,
-                             headers=self.headers, timeout=15)
-        resp.raise_for_status()
-        return resp.json().get("url", "")
+        resp = self._request_with_base_fallback("POST", "/tasks", json=body)
+        payload = resp.json()
+        if isinstance(payload, dict):
+            if "url" in payload:
+                return payload.get("url", "")
+            if isinstance(payload.get("result"), dict):
+                return payload["result"].get("url", "")
+        return ""

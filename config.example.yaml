@@ -38,6 +38,10 @@ triage:
   # Parallel workers via ThreadPoolExecutor. OpenAI handles concurrent
   # requests fine; tune up if you have many chunks per run.
   max_parallel_workers: 5
+
+  # High-fidelity guardrail: in channels/private channels, only keep action
+  # items if the source message directly mentions @YOU.
+  strict_channel_assignment: true
  
 history:
   # How many days of past briefing items to feed back into the prompt as
@@ -53,3 +57,5 @@ todoist:
   project_name: Slack Briefings   # null → Inbox
   read_task_label: read           # label appended to all read tasks
   read_task_priority: medium      # default priority for read tasks
+  min_action_confidence: 0.80     # only create action tasks at/above this score
+  require_evidence_marker: true   # require '@YOU' or 'DM' in assignment evidence

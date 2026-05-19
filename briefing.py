@@ -3,6 +3,7 @@ write to Drive, file Todoist tasks, persist items to history DB."""
 import argparse
 import logging
 import os
+import re
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -13,7 +14,7 @@ from dotenv import load_dotenv
 
 from slack_fetcher import SlackFetcher
 from partitioner import partition_conversations
-from triage import Triager
+from triage import ReadItem, Triager
 from drive_writer import DriveWriter
 from todoist_creator import TodoistCreator
 from state import State
@@ -86,6 +87,11 @@ def main() -> int:
         triager.dump_input(chunks, history_items, now, file=sys.stderr)
 
     result = triager.triage(chunks, history_items, now=now)
+    result = _apply_action_item_guardrails(
+        result=result,
+        conversations=conversations,
+        strict_channel_assignment=triage_cfg.get("strict_channel_assignment", True),
+    )
     logging.info("Final: %d action / %d read / %d context / %d channel summaries",
                  len(result.action_items), len(result.you_should_read),
                  len(result.maybe_helpful_context), len(result.summary_by_channel))
@@ -103,26 +109,46 @@ def main() -> int:
     doc_url = writer.write_briefing(result, date=now)
     logging.info("Briefing written: %s", doc_url)
 
-    # 6. Todoist
+    # 6. Todoist (best-effort; don't block history/state persistence)
     todoist_cfg = config["todoist"]
-    todoist = TodoistCreator(
-        api_token=os.environ["TODOIST_API_TOKEN"],
-        project_name=todoist_cfg.get("project_name"),
-        read_task_priority=todoist_cfg.get("read_task_priority", "medium"),
-        read_task_label=todoist_cfg.get("read_task_label", "read"),
-    )
-    for item in result.action_items:
-        try:
-            url = todoist.create_action_task(item)
-            logging.info("Action task: %s -> %s", item.title, url)
-        except Exception:
-            logging.exception("Failed to create action task: %s", item.title)
-    for item in result.you_should_read:
-        try:
-            url = todoist.create_read_task(item, today=now.date().isoformat())
-            logging.info("Read task: %s -> %s", item.title, url)
-        except Exception:
-            logging.exception("Failed to create read task: %s", item.title)
+    try:
+        todoist = TodoistCreator(
+            api_token=os.environ["TODOIST_API_TOKEN"],
+            project_name=todoist_cfg.get("project_name"),
+            read_task_priority=todoist_cfg.get("read_task_priority", "medium"),
+            read_task_label=todoist_cfg.get("read_task_label", "read"),
+        )
+    except Exception:
+        logging.exception("Todoist init failed; skipping task creation")
+        todoist = None
+
+    if todoist is not None:
+        min_action_confidence = float(todoist_cfg.get("min_action_confidence", 0.8))
+        require_evidence_marker = bool(todoist_cfg.get("require_evidence_marker", True))
+        for item in result.action_items:
+            if item.confidence < min_action_confidence:
+                logging.info(
+                    "Skipping action task below confidence threshold (%.2f < %.2f): %s",
+                    item.confidence, min_action_confidence, item.title
+                )
+                continue
+            if require_evidence_marker and not _has_strong_assignment_evidence(item.evidence):
+                logging.info(
+                    "Skipping action task due to weak assignment evidence (%r): %s",
+                    item.evidence, item.title
+                )
+                continue
+            try:
+                url = todoist.create_action_task(item)
+                logging.info("Action task: %s -> %s", item.title, url)
+            except Exception:
+                logging.exception("Failed to create action task: %s", item.title)
+        for item in result.you_should_read:
+            try:
+                url = todoist.create_read_task(item, today=now.date().isoformat())
+                logging.info("Read task: %s -> %s", item.title, url)
+            except Exception:
+                logging.exception("Failed to create read task: %s", item.title)
 
     # 7. Persist to history DB
     briefing_date = now.date().isoformat()
@@ -153,6 +179,8 @@ def _print_dry_run(result) -> None:
     for it in result.action_items:
         print(f"\n  [{it.priority.upper():6}] {it.title}")
         print(f"  due:    {it.due_date or '—'}  ({it.due_reasoning})")
+        print(f"  conf:   {it.confidence:.2f}")
+        print(f"  why-me: {it.evidence}")
         print(f"  topics: {', '.join(it.topics) or '—'}")
         print(f"  ctx:    {it.context}")
         print(f"  slack:  {it.slack_permalink}")
@@ -173,6 +201,73 @@ def _print_dry_run(result) -> None:
         print(f"\n  {c.channel}")
         for b in c.bullets:
             print(f"    - {b}")
+
+
+def _apply_action_item_guardrails(result, conversations, strict_channel_assignment: bool):
+    """Demote low-confidence channel action items to read items.
+
+    For high fidelity, channel/private-channel action items must contain @YOU
+    in the source Slack message when strict mode is enabled.
+    """
+    if not strict_channel_assignment:
+        return result
+
+    msg_by_permalink: dict[str, tuple[str, str]] = {}
+    for conv in conversations:
+        for msg in conv.messages:
+            msg_by_permalink[msg.permalink] = (conv.type, msg.text)
+
+    existing_read_links = {r.slack_permalink for r in result.you_should_read}
+    kept_actions = []
+    demoted_count = 0
+
+    for item in result.action_items:
+        conv_info = msg_by_permalink.get(item.slack_permalink)
+        if not conv_info:
+            # If we can't trace evidence, don't auto-create a task.
+            _demote_to_read(item, result, existing_read_links, "No source message evidence found.")
+            demoted_count += 1
+            continue
+
+        conv_type, source_text = conv_info
+        if conv_type in ("channel", "private_channel"):
+            has_you_mention = "@YOU" in source_text
+            has_other_mentions = bool(re.search(r"@[A-Za-z0-9._-]+", source_text.replace("@YOU", "")))
+            if not has_you_mention:
+                reason = "Demoted: channel ask is not directly addressed to @YOU."
+                if has_other_mentions:
+                    reason += " It appears to target another person."
+                _demote_to_read(item, result, existing_read_links, reason)
+                demoted_count += 1
+                continue
+
+        kept_actions.append(item)
+
+    if demoted_count:
+        logging.info("Action-item guardrail demoted %d low-confidence channel item(s)", demoted_count)
+    result.action_items = kept_actions
+    return result
+
+
+def _demote_to_read(action_item, result, existing_read_links: set[str], reason: str) -> None:
+    if action_item.slack_permalink in existing_read_links:
+        return
+    result.you_should_read.append(
+        ReadItem(
+            title=action_item.title,
+            summary=action_item.context,
+            reason=reason,
+            slack_permalink=action_item.slack_permalink,
+            topics=action_item.topics,
+        )
+    )
+    existing_read_links.add(action_item.slack_permalink)
+
+
+def _has_strong_assignment_evidence(evidence: str) -> bool:
+    """Require explicit assignee signal before creating Todoist action tasks."""
+    e = (evidence or "").lower()
+    return "@you" in e or " dm" in e or e.startswith("dm")
 
 
 if __name__ == "__main__":

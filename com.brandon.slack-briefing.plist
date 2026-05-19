@@ -8,11 +8,11 @@
   behavior). No external wake required.
 
   Setup:
-    1. Edit PATHS below: replace /Users/brandon/morning-briefing with your real path.
+    1. If your repo path differs, edit PROJECT_DIR in ProgramArguments below.
     2. cp com.brandon.slack-briefing.plist ~/Library/LaunchAgents/
     3. launchctl load ~/Library/LaunchAgents/com.brandon.slack-briefing.plist
     4. (test it now)  launchctl start com.brandon.slack-briefing
-    5. logs land in logs/launchd.out, logs/launchd.err, logs/run.log
+    5. logs land in <repo>/logs/run.log
 -->
 <plist version="1.0">
 <dict>
@@ -23,7 +23,7 @@
     <array>
         <string>/bin/bash</string>
         <string>-lc</string>
-        <string>cd /Users/brandon/morning-briefing &amp;&amp; ./venv/bin/python briefing.py >> logs/run.log 2>&amp;1</string>
+        <string>PROJECT_DIR="${MORNING_BRIEFING_DIR:-$HOME/Repositories/local/morning-briefing}"; mkdir -p "$PROJECT_DIR/logs"; cd "$PROJECT_DIR" &amp;&amp; ./.venv/bin/python briefing.py &gt;&gt; "$PROJECT_DIR/logs/run.log" 2&gt;&amp;1</string>
     </array>
 
     <key>StartCalendarInterval</key>
@@ -36,13 +36,5 @@
 
     <key>RunAtLoad</key>
     <false/>
-
-    <key>StandardOutPath</key>
-    <string>/Users/brandon/morning-briefing/logs/launchd.out</string>
-    <key>StandardErrorPath</key>
-    <string>/Users/brandon/morning-briefing/logs/launchd.err</string>
-
-    <key>WorkingDirectory</key>
-    <string>/Users/brandon/morning-briefing</string>
 </dict>
 </plist>

@@ -50,10 +50,12 @@ TRIAGE_SCHEMA = {
                     "due_date": {"type": ["string", "null"]},
                     "due_reasoning": {"type": "string"},
                     "priority": {"type": "string", "enum": ["high", "medium", "low"]},
+                    "evidence": {"type": "string"},
+                    "confidence": {"type": "number", "minimum": 0, "maximum": 1},
                     "topics": {"type": "array", "items": {"type": "string"}},
                 },
                 "required": ["title", "context", "slack_permalink", "due_date",
-                             "due_reasoning", "priority", "topics"],
+                             "due_reasoning", "priority", "evidence", "confidence", "topics"],
             },
         },
         "you_should_read": {
@@ -99,6 +101,8 @@ class ActionItem:
     due_date: str | None
     due_reasoning: str
     priority: str
+    evidence: str
+    confidence: float
     topics: list[str]
 
 
@@ -224,7 +228,13 @@ Due-date rules (action items):
   • "this week"/"by Friday" → next Friday
   • "next week" → next Monday
   • "before our meeting" → null
-  • No signal → null. Null > wrong."""
+  • No signal → null. Null > wrong.
+
+Every action_item MUST include:
+  • evidence: one short sentence with the concrete reason this is assigned to {name}
+    (e.g., "DM request to {name}", "Contains @YOU with explicit ask").
+  • confidence: float 0.0-1.0 for assignment confidence.
+    Use <0.7 when assignment is ambiguous; use >0.85 only when attribution is explicit."""
 
 
 def _build_orchestrator_prompt(user_context: dict, history_context: str) -> str:
@@ -268,6 +278,13 @@ in four categories.
 
 5. PRESERVE ALL FIELDS — every item retains its slack_permalink, topics,
    etc. from the worker that produced it (or merge fields when deduping).
+
+6. ACTION ITEM QUALITY BAR:
+   • Keep only high-fidelity action items truly assigned to {name}.
+   • Ensure each action item has:
+     - evidence: concrete assignment proof ("@YOU ask", "DM request", etc.)
+     - confidence: 0.0-1.0 assignment confidence score.
+   • If uncertain, demote to you_should_read or maybe_helpful_context.
 
 Output the same JSON shape as workers, as the authoritative final answer."""
 

@@ -106,7 +106,9 @@ Produces a Google Doc in your Drive, Todoist tasks, and records all items to `st
 ### 6. Schedule via launchd
 
 ```bash
-sed -i '' "s|/Users/brandon/morning-briefing|$(pwd)|g" com.brandon.slack-briefing.plist
+# Optional: set custom repo path if not using $HOME/Repositories/local/morning-briefing
+# launchctl setenv MORNING_BRIEFING_DIR "$(pwd)"
+
 cp com.brandon.slack-briefing.plist ~/Library/LaunchAgents/
 launchctl load ~/Library/LaunchAgents/com.brandon.slack-briefing.plist
 
