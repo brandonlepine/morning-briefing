@@ -1,21 +1,19 @@
 # Morning briefing configuration
 
 user:
-  name: Brandon
-  timezone: America/Los_Angeles
+  name: [your name here ]
+  timezone: [your timezone here]
   # This context is injected into the OpenAI system prompt to help triage
   # decide what's signal vs noise. Edit freely.
   context: |
-    PhD candidate at UC Santa Barbara, advised by Matt Beane (CMU CoLab).
-    Active projects:
-      - Precision Proactivity paper (cognitive load × LLM use in finance)
-      - ATLAS study (AI delegation patterns, Jira project AATLAS)
-      - SkillBench Rhythm (developer telemetry SaaS)
-    Korean collaborators message overnight Pacific time.
+    Add any important context about yourself, your work, etc. 
+    For instance, you may wish to include details of the projects you're currently working on
+    the people you're collaborating with, and any other relevant information. 
+    This will help the LLM better understand your work and context and prioritize messages for you.
 
 # How far back to look on first run (or if state file is missing).
 # After that, state.last_run drives the cutoff.
-default_lookback_hours: 16
+default_lookback_hours: 24
 
 state_file: ./state/last_run.json
 
@@ -28,7 +26,7 @@ slack:
 openai:
   # gpt-4o-mini is cheap and usually enough for triage.
   # Bump to gpt-4o or gpt-4.1 if priority calls feel off.
-  model: gpt-4o-mini
+  model: gpt-4o
 
 google:
   credentials_path: ./secrets/credentials.json
