@@ -15,8 +15,6 @@ from googleapiclient.http import MediaIoBaseUpload
 log = logging.getLogger(__name__)
 
 # drive.file gives access ONLY to files this app creates or opens.
-# Pre-existing folders/files in the user's Drive remain invisible. This is
-# intentional — minimum-privilege scope.
 SCOPES = ["https://www.googleapis.com/auth/drive.file"]
 
 
@@ -38,8 +36,7 @@ class DriveWriter:
             else:
                 if not self.credentials_path.exists():
                     raise FileNotFoundError(
-                        f"Google credentials.json not found at {self.credentials_path}. "
-                        "Download it from Google Cloud Console > Credentials > your OAuth client."
+                        f"Google credentials.json not found at {self.credentials_path}."
                     )
                 flow = InstalledAppFlow.from_client_secrets_file(str(self.credentials_path), SCOPES)
                 creds = flow.run_local_server(port=0)
@@ -48,7 +45,6 @@ class DriveWriter:
         return build("drive", "v3", credentials=creds, cache_discovery=False)
 
     def _ensure_folder(self) -> str:
-        # With drive.file scope, this only sees folders this app created.
         resp = self.service.files().list(
             q=(f"name='{self.folder_name}' "
                "and mimeType='application/vnd.google-apps.folder' "
@@ -72,8 +68,6 @@ class DriveWriter:
         filename = f"Briefing — {date.strftime('%Y-%m-%d')}"
         media = MediaIoBaseUpload(io.BytesIO(html.encode("utf-8")),
                                   mimetype="text/html", resumable=False)
-        # Uploading HTML with target mimeType `google-apps.document` makes
-        # Drive convert it to a Google Doc, preserving headings/lists/links.
         file = self.service.files().create(
             body={
                 "name": filename,
@@ -89,14 +83,15 @@ class DriveWriter:
     def _render_html(result, date: datetime) -> str:
         parts = [f"<h1>Slack Briefing — {date.strftime('%A, %B %d, %Y')}</h1>"]
 
+        # 1. Action items
         if result.action_items:
             parts.append("<h2>Action items</h2><ul>")
             for it in result.action_items:
                 due = f" — <em>due {escape(it.due_date)}</em>" if it.due_date else ""
-                labels = "".join(f" <code>{escape(l)}</code>" for l in it.labels)
+                topics = "".join(f" <code>{escape(t)}</code>" for t in it.topics)
                 parts.append(
                     f"<li><strong>[{escape(it.priority.upper())}]</strong> "
-                    f"{escape(it.title)}{due}{labels}<br>"
+                    f"{escape(it.title)}{due}{topics}<br>"
                     f"{escape(it.context)}<br>"
                     f"<em>Due reasoning:</em> {escape(it.due_reasoning)}<br>"
                     f'<a href="{escape(it.slack_permalink)}">Open in Slack</a></li>'
@@ -105,15 +100,32 @@ class DriveWriter:
         else:
             parts.append("<h2>Action items</h2><p><em>None.</em></p>")
 
-        if result.needs_your_read:
-            parts.append("<h2>Worth your read</h2><ul>")
-            for n in result.needs_your_read:
+        # 2. You should read
+        if result.you_should_read:
+            parts.append("<h2>You should read</h2><ul>")
+            for it in result.you_should_read:
+                topics = "".join(f" <code>{escape(t)}</code>" for t in it.topics)
                 parts.append(
-                    f"<li><strong>{escape(n.channel)}:</strong> {escape(n.summary)} "
-                    f'<a href="{escape(n.slack_permalink)}">[link]</a></li>'
+                    f"<li><strong>{escape(it.title)}</strong>{topics}<br>"
+                    f"{escape(it.summary)}<br>"
+                    f"<em>Why:</em> {escape(it.reason)}<br>"
+                    f'<a href="{escape(it.slack_permalink)}">Open in Slack</a></li>'
                 )
             parts.append("</ul>")
 
+        # 3. Maybe helpful context
+        if result.maybe_helpful_context:
+            parts.append("<h2>Maybe helpful context</h2><ul>")
+            for it in result.maybe_helpful_context:
+                topics = "".join(f" <code>{escape(t)}</code>" for t in it.topics)
+                parts.append(
+                    f"<li><strong>{escape(it.title)}</strong>{topics}: "
+                    f"{escape(it.summary)} "
+                    f'<a href="{escape(it.slack_permalink)}">[link]</a></li>'
+                )
+            parts.append("</ul>")
+
+        # 4. Channel summaries
         if result.summary_by_channel:
             parts.append("<h2>Channel summaries</h2>")
             for c in result.summary_by_channel:
