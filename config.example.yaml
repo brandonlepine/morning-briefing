@@ -16,23 +16,40 @@ user:
 default_lookback_hours: 24
 
 state_file: ./state/last_run.json
-
+db_file: ./state/history.db
+ 
 slack:
-  # all                 → every channel + DM + group DM
-  # dms_and_mentions    → DMs + group DMs + channel messages that @-mention you
-  # dms_only            → DMs and group DMs only
+  # all | dms_and_mentions | dms_only
   scope: all
-
-openai:
-  # gpt-4o-mini is cheap and usually enough for triage.
-  # Bump to gpt-4o or gpt-4.1 if priority calls feel off.
-  model: gpt-4o
-
+ 
+triage:
+  # Workers triage slices in parallel. gpt-4o-mini is fine here since they
+  # have narrow scope and the orchestrator does the heavy lifting.
+  worker_model: gpt-4o-mini
+ 
+  # Orchestrator sees all worker outputs + history and produces the final
+  # briefing. Worth using the smarter model.
+  orchestrator_model: gpt-4o
+ 
+  # Tokens per worker call (input only; output is separate). Keeps us
+  # well under gpt-4o's 128K window with room for output.
+  max_input_tokens_per_call: 15000
+ 
+  # Parallel workers via ThreadPoolExecutor. OpenAI handles concurrent
+  # requests fine; tune up if you have many chunks per run.
+  max_parallel_workers: 5
+ 
+history:
+  # How many days of past briefing items to feed back into the prompt as
+  # "recent activity" context for prioritization.
+  days: 14
+ 
 google:
   credentials_path: ./secrets/credentials.json
   token_path: ./secrets/token.json
   folder_name: Slack Briefings
-
+ 
 todoist:
-  # null → Inbox. Otherwise the name of an existing project.
-  project_name: Slack Briefings
+  project_name: Slack Briefings   # null → Inbox
+  read_task_label: read           # label appended to all read tasks
+  read_task_priority: medium      # default priority for read tasks
