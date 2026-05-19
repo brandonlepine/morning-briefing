@@ -6,3 +6,4 @@ google-auth-httplib2>=0.2
 PyYAML>=6.0
 python-dotenv>=1.0
 requests>=2.31
+tiktoken>=0.7
