@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import sys
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -100,14 +101,17 @@ def main() -> int:
         _print_dry_run(result)
         return 0
 
-    # 5. Drive
-    writer = DriveWriter(
-        credentials_path=config["google"]["credentials_path"],
-        token_path=config["google"]["token_path"],
-        folder_name=config["google"]["folder_name"],
-    )
-    doc_url = writer.write_briefing(result, date=now)
-    logging.info("Briefing written: %s", doc_url)
+    # 5. Drive (best-effort; don't block Todoist/history/state persistence)
+    try:
+        writer = DriveWriter(
+            credentials_path=config["google"]["credentials_path"],
+            token_path=config["google"]["token_path"],
+            folder_name=config["google"]["folder_name"],
+        )
+        doc_url = _write_briefing_with_retry(writer, result, now)
+        logging.info("Briefing written: %s", doc_url)
+    except Exception:
+        logging.exception("Drive write failed; continuing with Todoist/history/state")
 
     # 6. Todoist (best-effort; don't block history/state persistence)
     todoist_cfg = config["todoist"]
@@ -268,6 +272,26 @@ def _has_strong_assignment_evidence(evidence: str) -> bool:
     """Require explicit assignee signal before creating Todoist action tasks."""
     e = (evidence or "").lower()
     return "@you" in e or " dm" in e or e.startswith("dm")
+
+
+def _write_briefing_with_retry(writer: DriveWriter, result, now: datetime) -> str:
+    """Retry transient Drive write failures with exponential backoff."""
+    delays = [0, 5, 15]
+    last_exc: Exception | None = None
+    for i, delay in enumerate(delays, start=1):
+        if delay:
+            time.sleep(delay)
+        try:
+            return writer.write_briefing(result, date=now)
+        except Exception as exc:
+            last_exc = exc
+            if i < len(delays):
+                logging.warning(
+                    "Drive write attempt %d/%d failed (%s). Retrying in %ds...",
+                    i, len(delays), exc.__class__.__name__, delays[i]
+                )
+    assert last_exc is not None
+    raise last_exc
 
 
 if __name__ == "__main__":
