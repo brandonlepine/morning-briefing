@@ -1,23 +1,17 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  Daily Slack briefing run.
-
-  StartCalendarInterval at 06:30 local time. If the Mac is asleep at 06:30,
-  launchd defers the job and fires it shortly after wake (Apple's documented
-  behavior). No external wake required.
+  Daily Slack briefing run (template).
 
   Setup:
-    1. If your repo path differs, edit PROJECT_DIR in ProgramArguments below.
-    2. cp com.brandon.slack-briefing.plist ~/Library/LaunchAgents/
-    3. launchctl load ~/Library/LaunchAgents/com.brandon.slack-briefing.plist
-    4. (test it now)  launchctl start com.brandon.slack-briefing
-    5. logs land in <repo>/logs/run.log
+    1. Optionally customize Label (e.g., com.yourname.morning-briefing).
+    2. Optionally set MORNING_BRIEFING_DIR if your repo is not in the default path.
+    3. Copy to ~/Library/LaunchAgents/ and load with launchctl.
 -->
 <plist version="1.0">
 <dict>
     <key>Label</key>
-    <string>com.brandon.slack-briefing</string>
+    <string>com.example.morning-briefing</string>
 
     <key>ProgramArguments</key>
     <array>

@@ -1,15 +1,13 @@
 # Morning briefing configuration
 
 user:
-  name: [your name here ]
-  timezone: [your timezone here]
+  name: your-name
+  timezone: America/Los_Angeles
   # This context is injected into the OpenAI system prompt to help triage
   # decide what's signal vs noise. Edit freely.
   context: |
-    Add any important context about yourself, your work, etc. 
-    For instance, you may wish to include details of the projects you're currently working on
-    the people you're collaborating with, and any other relevant information. 
-    This will help the LLM better understand your work and context and prioritize messages for you.
+    Add important context about your role, projects, collaborators, and priorities.
+    This directly affects relevance scoring and triage quality.
 
 # How far back to look on first run (or if state file is missing).
 # After that, state.last_run drives the cutoff.

@@ -1,77 +1,57 @@
 # Morning Slack Briefing
 
-Daily automation: fetches overnight Slack activity, runs it through a parallel-worker + orchestrator LLM pipeline, writes a Google Doc summary, and files Todoist tasks for both action items and important reading — with topic-aware prioritization based on what you've been working on lately.
+Automates a daily Slack digest:
 
-## Pipeline (v2)
+- fetches recent Slack conversations
+- triages messages into actionable buckets with LLMs
+- writes a Google Doc briefing
+- creates Todoist tasks for important follow-up
+- stores local history for better relevance over time
 
-```
-Slack
-  ↓
-Fetcher              resolves @-mentions, thread-aware
-  ↓
-Partitioner          token-budgeted chunking; threads are atomic
-  ↓
-N parallel Workers ──┐  each sees: chunk + user_context + history
-(gpt-4o-mini)        │  produces candidates in 4 categories
-  ↓                  │
-Worker outputs       │
-  ↓                  │
-Orchestrator ────────┘  dedupes, consolidates summaries,
-(gpt-4o)                re-prioritizes via topic overlap with history
-  ↓
-Google Doc + Todoist tasks + history DB
-```
+## What Is Safe To Share
 
-The orchestrator's job isn't just to merge — it re-prioritizes. When a candidate item's topics overlap with what you've been actively engaging with (per the history DB), it gets promoted toward `you_should_read`. When they don't, it gets demoted toward `maybe_helpful_context`. This is the "directly relevant to things I've been working on" signal you asked for.
+This repository is structured so teammates can configure their own copy without sharing your credentials or personal context.
 
-## Categories
+- Shared templates: `.env.example`, `config.example.yaml`, `com.example.morning-briefing.plist`
+- Local/private files (gitignored): `.env`, `config.yaml`, `secrets/`, `state/`, `logs/`
 
-1. **Action items** — things you must do. Strict attribution (an ask addressed to `@SomeoneElse` will never become your action item). Creates Todoist tasks with due dates.
-2. **You should read** — substantive threads directly relevant to your current work. Creates Todoist "read" tasks (label: `read`, due today, medium priority by default).
-3. **Maybe helpful context** — ambient awareness; peripheral but useful. Drive doc only, no task.
-4. **Channel summaries** — terse per-channel bullets for catching up by channel.
+## Canonical Customization Entry Points
 
-Workers and orchestrator share a single JSON schema for all four categories. The orchestrator may demote workers' action items (if attribution looks shaky) but never promote new ones — strict attribution is a worker guarantee.
+Customize only these files in your local clone:
 
-## Topic-aware prioritization
+- `.env` (from `.env.example`) for API tokens
+- `config.yaml` (from `config.example.yaml`) for user context, scope, model settings, and task thresholds
+- `secrets/credentials.json` for Google OAuth credentials
+- `~/Library/LaunchAgents/com.example.morning-briefing.plist` for schedule/label
 
-Every item gets 1-3 kebab-case topic tags (`precision-proactivity-paper`, `soc2-compliance`, `atlas-study`, etc.) assigned by the worker. These are stored in `state/history.db` (SQLite). On the next run, the past 14 days of items get formatted topic-grouped and injected into both worker and orchestrator prompts:
+## Repository Layout
 
-```
-Topic: soc2-compliance
-  - 2026-05-19 [maybe_helpful_context] SOC 2 fieldwork agenda
-Topic: precision-proactivity-paper
-  - 2026-05-18 [action] Review GRU pipeline
-  - 2026-05-17 [you_should_read] Wharton conference call-for-papers update
+```text
+morning-briefing/
+├── briefing.py                        # Entry point
+├── slack_fetcher.py                   # Slack ingestion + mention resolution
+├── partitioner.py                     # Token-budgeted chunking
+├── triage.py                          # Worker + orchestrator prompts/schema
+├── drive_writer.py                    # Google Doc writer
+├── todoist_creator.py                 # Todoist API integration
+├── db.py                              # SQLite history
+├── state.py                           # Last-run state cursor
+├── config.example.yaml                # Config template (shared)
+├── .env.example                       # Environment template (shared)
+├── com.example.morning-briefing.plist # launchd template (shared)
+└── README.md
 ```
 
-The orchestrator uses this to decide what's signal vs. peripheral for *you specifically*. Topics also serve as Todoist labels — single concept, no duplication.
+## Prerequisites
 
-**Important:** the prioritization signal needs history to kick in. Your first 1-2 weeks of runs will have a sparse/empty history DB and the orchestrator will fall back to user-context-only reasoning. That's expected.
+- Python 3.11+
+- macOS (for `launchd` scheduling)
+- Slack workspace access (user token)
+- Google account + Google Cloud project
+- Todoist account + API token
+- OpenAI API key
 
-## One-time setup
-
-### 1. Tokens
-
-```bash
-cp .env.example .env
-# Edit .env:
-#   SLACK_USER_TOKEN=xoxp-…    (user token, not bot)
-#   OPENAI_API_KEY=sk-…
-#   TODOIST_API_TOKEN=…
-```
-
-Place `credentials.json` from Google Cloud Console at `secrets/credentials.json`.
-
-### 2. Config
-
-```bash
-cp config.example.yaml config.yaml
-# Edit user.context to match your current projects/collaborators.
-# Defaults for triage/history/todoist are sensible to start.
-```
-
-### 3. Install
+## 1) Install
 
 ```bash
 python3 -m venv .venv
@@ -79,115 +59,120 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-Python 3.11+ required. `tiktoken` is new in v2 — needed for token-budgeted partitioning.
+## 2) Configure Environment Variables
 
-### 4. First dry-run
+```bash
+cp .env.example .env
+```
 
-First invocation triggers Google OAuth in a browser; approve and `secrets/token.json` is cached.
+Set values in `.env`:
+
+- `SLACK_USER_TOKEN` (must be `xoxp-...`, user token, not bot token)
+- `OPENAI_API_KEY`
+- `TODOIST_API_TOKEN`
+
+## 3) Configure App Behavior
+
+```bash
+cp config.example.yaml config.yaml
+```
+
+Edit `config.yaml`:
+
+- `user.name`, `user.timezone`, `user.context`
+- `slack.scope` (`all`, `dms_and_mentions`, or `dms_only`)
+- `triage.*` model and chunking settings
+- `todoist.min_action_confidence` and `todoist.require_evidence_marker`
+
+## 4) Slack Setup (Step-by-Step)
+
+1. Create a Slack app in your workspace from [Slack API Apps](https://api.slack.com/apps).
+2. Under OAuth scopes, add user-token read scopes:
+   - `channels:history`, `groups:history`, `im:history`, `mpim:history`
+   - `channels:read`, `groups:read`, `im:read`, `mpim:read`
+   - `users:read`
+3. Install/reinstall app to workspace.
+4. Copy the user OAuth token (`xoxp-...`) into `.env` as `SLACK_USER_TOKEN`.
+5. Validate with:
 
 ```bash
 .venv/bin/python briefing.py --dry-run
 ```
 
-Outputs the final briefing without writing anywhere or persisting to the history DB. To also see every worker's resolved input (useful for debugging attribution or chunking):
+## 5) Google Drive Setup (Step-by-Step)
+
+1. In Google Cloud Console, create/select a project.
+2. Enable Google Drive API.
+3. Configure OAuth consent screen.
+4. Create OAuth Client ID credentials for a desktop app.
+5. Download the credentials JSON.
+6. Save locally as `secrets/credentials.json`.
+7. On first real run, complete browser OAuth to generate `secrets/token.json`.
+
+In `config.yaml`, verify:
+
+- `google.credentials_path: ./secrets/credentials.json`
+- `google.token_path: ./secrets/token.json`
+- `google.folder_name: Slack Briefings` (or preferred folder)
+
+## 6) First Test Runs
+
+Dry run (no writes):
 
 ```bash
-.venv/bin/python briefing.py --dry-run --show-input 2> debug.log
+.venv/bin/python briefing.py --dry-run
 ```
 
-### 5. First real run
+Real run (writes Drive/Todoist/history):
 
 ```bash
 .venv/bin/python briefing.py
 ```
 
-Produces a Google Doc in your Drive, Todoist tasks, and records all items to `state/history.db` for future prioritization.
-
-### 6. Schedule via launchd
+Backfill test window:
 
 ```bash
-# Optional: set custom repo path if not using $HOME/Repositories/local/morning-briefing
-# launchctl setenv MORNING_BRIEFING_DIR "$(pwd)"
+.venv/bin/python briefing.py --since "2026-05-20T00:00:00-07:00"
+```
 
-cp com.brandon.slack-briefing.plist ~/Library/LaunchAgents/
-launchctl load ~/Library/LaunchAgents/com.brandon.slack-briefing.plist
+## 7) Schedule Automatically with launchd (macOS)
 
-# Sanity check — fire it manually once
-launchctl start com.brandon.slack-briefing
+Copy template and load:
+
+```bash
+cp com.example.morning-briefing.plist ~/Library/LaunchAgents/
+launchctl load ~/Library/LaunchAgents/com.example.morning-briefing.plist
+```
+
+Optional: if repo path differs, set:
+
+```bash
+launchctl setenv MORNING_BRIEFING_DIR "$(pwd)"
+```
+
+Manual trigger + logs:
+
+```bash
+launchctl start com.example.morning-briefing
 tail -f logs/run.log
 ```
 
-## Files
+## Operational Notes
 
-```
-morning-briefing/
-├── briefing.py              entry point; orchestrates the pipeline
-├── slack_fetcher.py         Slack ingestion + mention resolution
-├── partitioner.py           token-budgeted chunking; threads atomic
-├── triage.py                workers + orchestrator (TRIAGE_SCHEMA, prompts)
-├── db.py                    SQLite history + topic-grouped formatting
-├── drive_writer.py          Google Doc writer (4 sections)
-├── todoist_creator.py       create_action_task + create_read_task
-├── state.py                 last_run cursor
-├── config.example.yaml
-├── requirements.txt
-├── com.brandon.slack-briefing.plist
-└── README.md
-```
-
-## Tuning levers
-
-| Symptom | Lever |
-|---|---|
-| Action items misattributed | Tighten attribution rules in `_build_worker_prompt` |
-| Items in wrong read/context bucket | Edit `user.context` to clarify projects; tweak orchestrator prompt's reprioritization rule |
-| Workers hit context limits / fail | Lower `triage.max_input_tokens_per_call` (forces more chunks) |
-| Want more aggressive history-based prioritization | Increase `history.days` (default 14) |
-| Cost concerns | Switch `orchestrator_model` → `gpt-4o-mini` (~10× cheaper) |
-| Long thread loses nuance in middle | The thread is still sent atomically; if a single thread truly maxes context, the next escalation is per-thread triage (one call per huge thread) |
-| Empty briefings on first runs | Expected; history needs 1-2 weeks to inform prioritization |
-
-## Cost (rough)
-
-- Workers: N × ~$0.001 (gpt-4o-mini, parallel)
-- Orchestrator: ~$0.02 (gpt-4o, single call)
-- Daily: ~$0.03-0.05 typical
-- Annual if daily: ~$10-20
-
-## Inspecting the history DB
-
-```bash
-sqlite3 state/history.db
-
-# Recent items
-SELECT briefing_date, category, title FROM items
-ORDER BY briefing_date DESC LIMIT 20;
-
-# Topic frequency
-SELECT topics, COUNT(*) FROM items
-GROUP BY topics ORDER BY COUNT(*) DESC;
-
-# What's been deemed action vs read vs context
-SELECT category, COUNT(*) FROM items
-GROUP BY category;
-```
-
-To wipe history: `rm state/history.db` (recreated on next run).
+- If there are no new Slack messages since `last_run`, the script exits without triage/tasks.
+- Drive write is retried and best-effort; Todoist/history/state can still continue.
+- Action task creation is intentionally strict:
+  - channel assignment guardrail
+  - confidence threshold
+  - explicit assignment evidence requirement
 
 ## Troubleshooting
 
-**`SLACK_USER_TOKEN` errors** — must start with `xoxp-` (user token, gives DM access), not `xoxb-`.
+- No Todoist tasks created: check if run had `0 action` or only low-confidence actions in `logs/run.log`.
+- Google OAuth issues: delete `secrets/token.json` and rerun.
+- Slack auth issues: verify token is `xoxp-...` and scopes include required reads.
+- Schedule appears inactive:
 
-**`drive.file` scope can't find pre-existing folders** — expected. Let the script create the `Slack Briefings` folder; don't pre-make one in the Drive UI.
-
-**Google tokens expired** — delete `secrets/token.json` and re-run.
-
-**Mac asleep at 6:30** — launchd fires on next wake (`StartCalendarInterval` + `WakeFromSleep`). For long absences, run `launchctl start com.brandon.slack-briefing` manually.
-
-**A worker failed mid-run** — caught and that worker returns an empty result; the orchestrator continues. Check `logs/run.log` for the stack trace. The briefing still ships, just with fewer items.
-
-**Wrong items getting prioritized** — likely stale `user.context` or insufficient history. Edit config, let a few days accumulate.
-
-**Threads on older parent messages aren't surfaced** — `conversations.history` returns top-level messages in the cutoff window only, so replies on older parents get missed. Known limitation; fixable if it gets annoying.
-
-**Orchestrator deduplicating things you wanted separate** — adjust the orchestrator prompt's dedup language in `_build_orchestrator_prompt`, or lower temperature in `_call_openai`.
+```bash
+launchctl list | awk '/com\.example\.morning-briefing/{print}'
+```
