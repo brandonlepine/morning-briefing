@@ -36,6 +36,7 @@ morning-briefing/
 ├── todoist_creator.py                 # Todoist API integration
 ├── db.py                              # SQLite history
 ├── state.py                           # Last-run state cursor
+├── install.sh                         # One-command local setup
 ├── config.example.yaml                # Config template (shared)
 ├── .env.example                       # Environment template (shared)
 ├── com.example.morning-briefing.plist # launchd template (shared)
@@ -52,6 +53,20 @@ morning-briefing/
 - OpenAI API key
 
 ## 1) Install
+
+Quick start (recommended):
+
+```bash
+./install.sh
+```
+
+Quick start + launchd setup:
+
+```bash
+./install.sh --install-launchd
+```
+
+Manual setup:
 
 ```bash
 python3 -m venv .venv
